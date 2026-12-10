@@ -1,9 +1,15 @@
 """`claude_code` backend: the Claude subscription via the Claude Agent SDK.
 
-Every request runs as an isolated single-turn completion: no tools, a custom
-system prompt (not the Claude Code preset), no filesystem settings or CLAUDE.md,
-no MCP servers, and a working directory in the system temp folder (outside the
-repo). `ANTHROPIC_API_KEY` is removed so usage is billed to the subscription.
+A completion (`generate`) runs as an isolated single-turn request: no tools, a custom
+system prompt (not the Claude Code preset), no filesystem settings or CLAUDE.md, no
+MCP servers, and a working directory in the system temp folder (outside the repo).
+
+An agent run (`run_agent`) is the same isolation with one difference: the model may
+call the tools of the in-process MCP servers it is given, and only the allowed ones
+(no built-in tool, `dontAsk` permission mode). It may take several turns and can end
+in structured output.
+
+`ANTHROPIC_API_KEY` is removed so usage is billed to the subscription.
 """
 
 from __future__ import annotations
@@ -11,6 +17,7 @@ from __future__ import annotations
 import os
 import tempfile
 from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -23,9 +30,18 @@ from claude_agent_sdk import (
     ResultError,
     ResultMessage,
     TextBlock,
+    ToolUseBlock,
 )
 
-from kaprag.llm.types import BackendError, BackendResponse, TransientBackendError, Usage
+from kaprag.llm.types import (
+    AgentRequest,
+    AgentResponse,
+    BackendError,
+    BackendResponse,
+    ToolCall,
+    TransientBackendError,
+    Usage,
+)
 
 QueryFn = Callable[..., AsyncIterator[Any]]
 
@@ -40,6 +56,13 @@ def default_cwd() -> Path:
     path = Path(tempfile.gettempdir()) / "kaprag-claude-code"
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+@dataclass
+class _Run:
+    result: ResultMessage
+    texts: list[str] = field(default_factory=list)
+    tool_calls: list[ToolCall] = field(default_factory=list)
 
 
 class ClaudeCodeBackend:
@@ -69,7 +92,58 @@ class ClaudeCodeBackend:
             cli_path=self._cli_path,
         )
 
+    def build_agent_options(self, request: AgentRequest) -> ClaudeAgentOptions:
+        return ClaudeAgentOptions(
+            system_prompt=request.system,
+            model=request.model,
+            tools=[],  # no built-in tool: only the MCP tools below
+            allowed_tools=list(request.allowed_tools),
+            permission_mode="dontAsk",  # anything not allowed is denied, never asked
+            mcp_servers={
+                name: {"type": "sdk", "name": name, "instance": server}
+                for name, server in request.mcp_servers.items()
+            },
+            strict_mcp_config=True,
+            max_turns=request.max_turns,
+            setting_sources=[],
+            verbatim_prompts=True,
+            output_format=(
+                {"type": "json_schema", "schema": request.output_schema}
+                if request.output_schema is not None
+                else None
+            ),
+            cwd=self._cwd or default_cwd(),
+            cli_path=self._cli_path,
+        )
+
     async def generate(self, system: str, user: str, model: str) -> BackendResponse:
+        run = await self._run(user, self.build_options(system, model))
+        result = run.result
+        text = result.result if result.result is not None else "".join(run.texts)
+        return BackendResponse(text=text, usage=Usage.from_mapping(result.usage))
+
+    async def run_agent(self, request: AgentRequest) -> AgentResponse:
+        run = await self._run(request.prompt, self.build_agent_options(request))
+        result = run.result
+        if request.output_schema is not None and result.structured_output is None:
+            raise BackendError(
+                f"Claude Code agent run ended without structured output "
+                f"(subtype={result.subtype}, turns={result.num_turns})"
+            )
+        model_usage = _model_usage(result, request.model)
+        total = Usage()
+        for usage in model_usage.values():
+            total = total + usage
+        return AgentResponse(
+            text=result.result if result.result is not None else "".join(run.texts),
+            structured=result.structured_output,
+            usage=total,
+            model_usage=model_usage,
+            turns=result.num_turns,
+            tool_calls=tuple(run.tool_calls),
+        )
+
+    async def _run(self, prompt: str, options: ClaudeAgentOptions) -> _Run:
         # The SDK merges the parent environment into the CLI subprocess and offers
         # no way to drop a variable, so remove it from this process instead. In
         # claude_code mode the key must not be set at all (see CLAUDE.md).
@@ -77,18 +151,21 @@ class ClaudeCodeBackend:
             os.environ.pop(var, None)
 
         texts: list[str] = []
+        tool_calls: list[ToolCall] = []
         error_kind: str | None = None
         limit_rejected = False
         result: ResultMessage | None = None
         try:
-            async for message in self._query_fn(
-                prompt=user, options=self.build_options(system, model)
-            ):
+            async for message in self._query_fn(prompt=prompt, options=options):
                 if isinstance(message, AssistantMessage):
                     if message.error:
                         error_kind = message.error
                     if message.parent_tool_use_id is None:
-                        texts.extend(b.text for b in message.content if isinstance(b, TextBlock))
+                        for block in message.content:
+                            if isinstance(block, TextBlock):
+                                texts.append(block.text)
+                            elif isinstance(block, ToolUseBlock):
+                                tool_calls.append(ToolCall(block.name, dict(block.input)))
                 elif isinstance(message, RateLimitEvent):
                     limit_rejected = message.rate_limit_info.status == "rejected"
                 elif isinstance(message, ResultMessage):
@@ -122,9 +199,24 @@ class ClaudeCodeBackend:
             ):
                 raise TransientBackendError(f"Claude Code transient error: {detail}")
             raise BackendError(f"Claude Code error: {detail}")
+        return _Run(result, texts, tool_calls)
 
-        text = result.result if result.result is not None else "".join(texts)
-        return BackendResponse(text=text, usage=Usage.from_mapping(result.usage))
+
+def _model_usage(result: ResultMessage, model: str) -> dict[str, Usage]:
+    """Token usage per model, summed over the run's turns. Falls back to the result's
+    `usage` attributed to the requested model when the CLI reports no breakdown."""
+    breakdown = result.model_usage or {}
+    if not breakdown:
+        return {model: Usage.from_mapping(result.usage)}
+    return {
+        name: Usage(
+            input_tokens=int(u.get("inputTokens") or 0),
+            output_tokens=int(u.get("outputTokens") or 0),
+            cache_read_input_tokens=int(u.get("cacheReadInputTokens") or 0),
+            cache_creation_input_tokens=int(u.get("cacheCreationInputTokens") or 0),
+        )
+        for name, u in breakdown.items()
+    }
 
 
 def _is_transient(

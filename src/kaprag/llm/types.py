@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -66,6 +67,56 @@ class LLMResult:
     latency_ms: float
     cached: bool
     attempts: int = 0
+
+
+@dataclass(frozen=True)
+class AgentRequest:
+    """One multi-turn agent run with in-process MCP tools (`LLMClient.run_agent`).
+
+    `mcp_servers` maps a server name to a low-level `mcp.server.Server` instance that
+    the backend serves to the model in this process; its tools are called
+    `mcp__<name>__<tool>`. Only `allowed_tools` may run, and no built-in tool is
+    available. With `output_schema` (a JSON Schema) the run must end in structured
+    output matching it.
+    """
+
+    system: str
+    prompt: str
+    model: str
+    mcp_servers: Mapping[str, Any]
+    allowed_tools: tuple[str, ...]
+    max_turns: int
+    output_schema: dict[str, Any] | None = None
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    name: str
+    input: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class AgentResponse:
+    """What a backend returns for one agent run. `usage` is the sum over `model_usage`
+    (a run may use more than one model)."""
+
+    text: str
+    structured: Any
+    usage: Usage
+    model_usage: Mapping[str, Usage]
+    turns: int
+    tool_calls: tuple[ToolCall, ...] = ()
+
+
+@dataclass(frozen=True)
+class AgentResult:
+    """Result of `LLMClient.run_agent`: the response plus wall time, backend requests
+    made and the API-equivalent cost over every model the run used."""
+
+    response: AgentResponse
+    latency_ms: float
+    attempts: int
+    cost_usd: float
 
 
 class LLMError(Exception):

@@ -9,20 +9,28 @@ Usage:
 
 from kaprag.llm.client import LLMClient, create_client
 from kaprag.llm.types import (
+    AgentRequest,
+    AgentResponse,
+    AgentResult,
     BackendError,
     LLMCallError,
     LLMError,
     LLMResult,
+    ToolCall,
     TransientBackendError,
     Usage,
 )
 
 __all__ = [
+    "AgentRequest",
+    "AgentResponse",
+    "AgentResult",
     "BackendError",
     "LLMCallError",
     "LLMClient",
     "LLMError",
     "LLMResult",
+    "ToolCall",
     "TransientBackendError",
     "Usage",
     "create_client",
