@@ -120,7 +120,7 @@ Reading the table:
 - **What the agent does:** Haiku searched more than once on 46 questions (at most 5 times) and read a whole page (`get_page`) 37 times; when the first results lack the answer it rewrites the query in the reports' wording. Sonnet mostly found it in one search (54 questions) and read 6 pages. The gain is largest on `tablo` and `karsilastirma`, where the fixed pipeline struggled.
 - **No false abstentions:** the fixed pipeline abstained when its single retrieval missed; the agent searches again. Correct abstention (`cevapsiz`) stayed at 1.00. Haiku answered one `belirsiz` question with an assumption instead of asking for clarification.
 - **page_recall** is computed over the union of several searches (as for the router), so it is not directly comparable with the single-query rows.
-- **Limitations:** the Sonnet agent's text answers are graded by a judge from the same family (Sonnet). The test split has not been run with these configurations yet; these numbers are from dev, the split the configuration was chosen on.
+- **Limitations:** the Sonnet agent's text answers are graded by a judge from the same family (Sonnet). These numbers are from dev, the split the configuration was chosen on; the Haiku agent's test-split result is in the test table below.
 
 ### Test split (154 audited questions; the split was run once, then re-scored)
 
