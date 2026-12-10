@@ -96,6 +96,32 @@ Reading the table:
 - **Cost** is "API-equivalent": tokens × API list price (Haiku 5.5 $0.10 / $0.50, Sonnet 5.5 $2 / $10 per 1M input/output tokens). Development ran on a Claude subscription, which shows no dollars. Judge cost is excluded from cost per question.
 - The optional step T9e (swapping the embedding model for multilingual-e5-large) was not run.
 
+### MCP agent — dev split (83 audited questions, 2026-12-10)
+
+The same corpus was given to a Claude agent through the MCP server's three tools: `search_reports`, `get_page`, `list_reports` ([`kaprag.serve.mcp_server`](src/kaprag/serve/mcp_server.py)). The agent decides itself when, with which query and how many times to search, and ends with the section 5 answer as structured output ([`kaprag.agent.mcp_agent`](src/kaprag/agent/mcp_agent.py), `configs/mcp_agent_*.yaml`, at most 15 turns). The retrieval stack is the `rerank` config's and the answer rules are the RAG pipeline's; the only difference is who finds the sources, and how. The agent may only cite pages the tools actually returned (a citation of an unseen page is dropped in code; it happened 0 times in these runs). Both runs were run directly against the audited gold file.
+
+| Configuration | Answer accuracy | Numeric accuracy | page_recall@10 | Citation precision | False abstention | Cost per question | p50 / p95 latency | Run folder |
+|---|---|---|---|---|---|---|---|---|
+| rerank | 0.599 | 0.486 | 0.918 | 0.45 | 0.364 | $0.0014 | 9.5 s / 15.5 s | `runs/2026-11-17-rerank-dev-rescored/` |
+| router | 0.659 | 0.543 | 0.945 | 0.43 | 0.197 | $0.0046 | not comparable | `runs/2026-11-17-router-dev-rescored/` |
+| MCP agent, Haiku | 0.877 | 0.829 | 0.890 | 0.66 | 0.000 | $0.0047 | 13.3 s / 28.1 s | `runs/2026-12-10-mcp-agent-haiku-dev/` |
+| MCP agent, Sonnet | 0.886 | 0.829 | 0.932 | 0.67 | 0.000 | $0.0522 | 10.3 s / 15.9 s | `runs/2026-12-10-mcp-agent-sonnet-dev/` |
+
+| Configuration | `olgusal` (13) | `tablo` (22) | `hesaplama` (9) | `karsilastirma` (13) | `sentez` (9) | `cevapsiz` (12) | `belirsiz` (5) |
+|---|---|---|---|---|---|---|---|
+| router | 0.77 | 0.55 | 0.33 | 0.54 | 0.63 | 1.00 | 1.00 |
+| MCP agent, Haiku | 0.85 | 0.91 | 0.67 | 0.92 | 0.86 | 1.00 | 0.80 |
+| MCP agent, Sonnet | 0.92 | 0.82 | 0.78 | 0.92 | 0.84 | 1.00 | 1.00 |
+
+Reading the table:
+
+- **The gap is not noise:** paired on the same 83 questions, the Haiku agent beats the router on 24 and loses on 3; mean difference +0.217 (95% bootstrap interval +0.11 … +0.32). The Sonnet agent: +0.227 (+0.12 … +0.33), again 24 to 3. Numeric accuracy, which uses no judge, rises too (0.543 → 0.829).
+- **The agent loop brings the gain, not the model:** the Haiku and Sonnet agents (0.877 / 0.886) are within noise of each other, and Sonnet costs 11 times more per question. The Haiku agent costs the same as the router.
+- **What the agent does:** Haiku searched more than once on 46 questions (at most 5 times) and read a whole page (`get_page`) 37 times; when the first results lack the answer it rewrites the query in the reports' wording. Sonnet mostly found it in one search (54 questions) and read 6 pages. The gain is largest on `tablo` and `karsilastirma`, where the fixed pipeline struggled.
+- **No false abstentions:** the fixed pipeline abstained when its single retrieval missed; the agent searches again. Correct abstention (`cevapsiz`) stayed at 1.00. Haiku answered one `belirsiz` question with an assumption instead of asking for clarification.
+- **page_recall** is computed over the union of several searches (as for the router), so it is not directly comparable with the single-query rows.
+- **Limitations:** the Sonnet agent's text answers are graded by a judge from the same family (Sonnet). The test split has not been run with these configurations yet; these numbers are from dev, the split the configuration was chosen on.
+
 ### Test split (154 audited questions; the split was run once, then re-scored)
 
 | Config | Answer accuracy | Numeric accuracy | page_recall@5 | page_recall@10 | Correct-abstain rate | False-abstain rate | Cost / question | p50 / p95 latency | Run folder |
