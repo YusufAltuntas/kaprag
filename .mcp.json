@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "kaprag": {
+      "command": "uv",
+      "args": ["run", "--group", "ml", "python", "scripts/serve_mcp.py", "--role", "public"]
+    }
+  }
+}
