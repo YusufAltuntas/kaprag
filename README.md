@@ -128,6 +128,7 @@ Tabloyu okurken:
 |---|---|---|---|---|---|---|---|---|---|
 | baseline | 0.487 | 0.389 | 0.605 | 0.698 | 1.00 | 0.445 | $0.0014 | 6.3 sn / 12.3 sn | `runs/2026-11-17-baseline-test-rescored/` |
 | router (dev'de en iyi) | 0.681 | 0.537 | 0.829 | 0.899 | 1.00 | 0.134 | $0.0048 | 12.0 sn / 25.8 sn | `runs/2026-11-17-router-test-rescored/` |
+| MCP ajanı, Haiku (2026-12-10, doğrudan koşuldu) | 0.892 | 0.889 | 0.876 | 0.899 | 1.00 | 0.000 | $0.0047 | 13.0 sn / 24.9 sn | `runs/2026-12-10-mcp-agent-haiku-test/` |
 
 Tipe göre cevap doğruluğu (aynı 154 test sorusu; aynı run klasörleri):
 
@@ -135,8 +136,11 @@ Tipe göre cevap doğruluğu (aynı 154 test sorusu; aynı run klasörleri):
 |---|---|---|---|---|---|---|---|
 | baseline | 0.69 | 0.39 | 0.29 | 0.00 | 0.35 | 1.00 | 0.86 |
 | router | 0.81 | 0.45 | 0.65 | 0.58 | 0.53 | 1.00 | 0.93 |
+| MCP ajanı, Haiku | 0.73 | 0.91 | 0.82 | 1.00 | 0.79 | 1.00 | 1.00 |
 
-Gecikme baseline'da 154, router'da 125 soruda ölçüldü (geri kalanların bir alt çağrısı önbellekten geldi).
+Gecikme baseline'da 154, router'da 125 soruda ölçüldü (geri kalanların bir alt çağrısı önbellekten geldi); MCP ajanında 154 soruda.
+
+MCP ajanı (Haiku) test split'inde dev'deki sonucunu tekrarladı: soru soru router'a karşı 40 soruda iyi, 5 soruda kötü; ortalama fark +0.211 (bootstrap %95 aralığı +0.14 … +0.28). Kaybettiği tek tip `olgusal` (0.81 → 0.73): yanlış sayılan 7 sorunun 5'i çalışan ya da şube sayısı. Ajan kural 4'ü ("belirtilmemişse konsolide") sayılara da uyguluyor ve grubun konsolide çalışan sayısını veriyor, gold ise bankanın kendi sayısını bekliyor; iki soruda bankanın sayısını yalnızca ikincil olarak andı. Bu davranış test split'inde görüldüğü için burada düzeltilmedi; düzeltme dev'de denenmeli.
 
 ### Erişim kontrolü (simüle) ve sızıntı testi
 
