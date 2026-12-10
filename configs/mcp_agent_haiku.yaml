@@ -1,0 +1,16 @@
+# T15: a Claude agent answering with the kaprag MCP tools (kaprag.agent.mcp_agent).
+# The tools use the rerank config's retrieval stack; the answer rules are the RAG
+# pipeline's. Role risk sees every chunk (the gold set is scored without access filter).
+description: "MCP agent - claude-haiku-5-5 calls search_reports / get_page / list_reports itself (rerank retrieval stack), max 15 turns, structured section 5 answer"
+topic: mcp-agent-haiku
+pipeline:
+  factory: mcp_agent
+  params:
+    model: claude-haiku-5-5
+    max_turns: 15
+    retrieval_config: rerank
+    role: risk
+judge:
+  kind: llm
+  model: claude-sonnet-5-5
+concurrency: 4

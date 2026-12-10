@@ -15,7 +15,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
@@ -24,6 +24,8 @@ from kaprag.llm.cache import DiskCache, cache_key
 from kaprag.llm.structured import parse_output, retry_instruction, schema_instruction
 from kaprag.llm.trace import TraceWriter
 from kaprag.llm.types import (
+    AgentRequest,
+    AgentResult,
     BackendError,
     BackendResponse,
     LLMCallError,
@@ -47,6 +49,7 @@ class Backend(Protocol):
 
 
 Sleep = Callable[[float], Awaitable[None]]
+_T = TypeVar("_T")
 
 
 class LLMClient:
@@ -185,14 +188,76 @@ class LLMClient:
         """Blocking wrapper around `complete` for scripts (not for use inside a loop)."""
         return asyncio.run(self.complete(system, user, model, schema, tags=tags))
 
+    async def run_agent(
+        self, request: AgentRequest, *, tags: dict[str, Any] | None = None
+    ) -> AgentResult:
+        """Run one multi-turn agent (see `AgentRequest`); the backend must support it.
+
+        Not cached: the tools are live. Transient failures are retried like `complete`
+        (the whole run starts again), under the same concurrency semaphore. One trace
+        record per run, with its cost summed over every model it used and an `agent`
+        block (turns, tool-call count). Raises `LLMCallError` when the run fails for
+        good; the failure is traced first.
+        """
+        if request.model not in pricing.PRICES:
+            raise ValueError(f"no price for model {request.model!r}; add it to kaprag.llm.pricing")
+        run_agent = getattr(self.backend, "run_agent", None)
+        if run_agent is None:
+            raise ValueError(f"backend {self.backend.name!r} does not support agent runs")
+        start = time.perf_counter()
+        key = cache_key(
+            backend=self.backend.name,
+            model=request.model,
+            system=request.system,
+            user=request.prompt,
+            schema=request.output_schema,
+        )
+        try:
+            response, attempts = await self._with_retry(lambda: run_agent(request))
+        except _AttemptsError as exc:
+            error = LLMCallError(str(exc.cause), attempts=exc.attempts, usage=Usage())
+            self._write_failure(key, request.model, start, error, tags)
+            raise error from exc.cause
+        cost = sum(pricing.cost_usd(m, u) for m, u in response.model_usage.items())
+        result = AgentResult(
+            response=response, latency_ms=_elapsed_ms(start), attempts=attempts, cost_usd=cost
+        )
+        self.trace.write(
+            {
+                "ts": datetime.now(UTC).isoformat(),
+                "backend": self.backend.name,
+                "model": request.model,
+                "prompt_hash": key,
+                **asdict(response.usage),
+                "latency_ms": round(result.latency_ms, 1),
+                "source_latency_ms": None,
+                "cached": False,
+                "attempts": attempts,
+                "error": None,
+                "cost_usd": cost,
+                "agent": {
+                    "turns": response.turns,
+                    "tool_calls": len(response.tool_calls),
+                    "models": sorted(response.model_usage),
+                },
+                "tags": tags or {},
+            }
+        )
+        return result
+
     async def _generate_with_retry(
         self, system: str, user: str, model: str
     ) -> tuple[BackendResponse, int]:
         """Return (response, attempts); raise _AttemptsError when giving up."""
+        return await self._with_retry(lambda: self.backend.generate(system, user, model))
+
+    async def _with_retry(self, request: Callable[[], Awaitable[_T]]) -> tuple[_T, int]:
+        """Return (response, attempts) of one backend request, retried on transient
+        errors with exponential backoff; raise _AttemptsError when giving up."""
         for attempt in range(1, MAX_ATTEMPTS + 1):
             try:
                 async with self._get_semaphore():
-                    return await self.backend.generate(system, user, model), attempt
+                    return await request(), attempt
             except TransientBackendError as exc:
                 if attempt == MAX_ATTEMPTS:
                     raise _AttemptsError(exc, attempt) from exc

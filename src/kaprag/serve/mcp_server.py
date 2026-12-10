@@ -31,7 +31,7 @@ import threading
 from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -166,7 +166,7 @@ class ReportTools:
         if year is not None:
             where = where.any_of("year", [year])
         where = access_filter(self.role, where)
-        ranked = self._get_retriever().retrieve(query, k, where=where)
+        ranked = self.load().retrieve(query, k, where=where)
         views = []
         for rank, r in enumerate(ranked, start=1):
             doc = self._docs.get(r.item.doc)
@@ -185,7 +185,9 @@ class ReportTools:
             )
         return views
 
-    def _get_retriever(self) -> Retriever:
+    def load(self) -> Retriever:
+        """The retriever, built on first use (loads the models). A caller that wants the
+        models loaded up front (the eval harness) calls this once."""
         with self._lock:
             if self._retriever is None:
                 log.info("loading the retrieval models (first search)...")
@@ -257,8 +259,17 @@ BankArg = Annotated[Bank | None, Field(description="Only this bank (manifest ban
 YearArg = Annotated[int | None, Field(description="Only this report year, e.g. 2024.")]
 
 
+def lowlevel_server(server: MCPServer) -> Any:
+    """The low-level `mcp.server.Server` behind `server`, which in-process hosts (the
+    Claude Agent SDK's `sdk` server type) run directly. mcp 2.x exposes no public
+    accessor for it."""
+    return server._lowlevel_server
+
+
 def build_server(tools: ReportTools) -> MCPServer:
-    """An MCP server exposing `tools`. Sync tools run in worker threads."""
+    """An MCP server exposing `tools` (a `ReportTools` or an object with the same
+    `role`, `list_reports`, `search_reports` and `get_page`). Sync tools run in worker
+    threads."""
     server = MCPServer(name="kaprag", version="0.1.0", instructions=instructions(tools.role))
 
     @server.tool(annotations=READ_ONLY)
