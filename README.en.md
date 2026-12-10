@@ -128,6 +128,7 @@ Reading the table:
 |---|---|---|---|---|---|---|---|---|---|
 | baseline | 0.487 | 0.389 | 0.605 | 0.698 | 1.00 | 0.445 | $0.0014 | 6.3 s / 12.3 s | `runs/2026-11-17-baseline-test-rescored/` |
 | router (best on dev) | 0.681 | 0.537 | 0.829 | 0.899 | 1.00 | 0.134 | $0.0048 | 12.0 s / 25.8 s | `runs/2026-11-17-router-test-rescored/` |
+| MCP agent, Haiku (2026-12-10, run directly) | 0.892 | 0.889 | 0.876 | 0.899 | 1.00 | 0.000 | $0.0047 | 13.0 s / 24.9 s | `runs/2026-12-10-mcp-agent-haiku-test/` |
 
 Answer accuracy by question type (the same 154 test questions; same run folders):
 
@@ -135,8 +136,11 @@ Answer accuracy by question type (the same 154 test questions; same run folders)
 |---|---|---|---|---|---|---|---|
 | baseline | 0.69 | 0.39 | 0.29 | 0.00 | 0.35 | 1.00 | 0.86 |
 | router | 0.81 | 0.45 | 0.65 | 0.58 | 0.53 | 1.00 | 0.93 |
+| MCP agent, Haiku | 0.73 | 0.91 | 0.82 | 1.00 | 0.79 | 1.00 | 1.00 |
 
-Latency was measured on 154 questions for the baseline and 125 for the router (the rest had a cached sub-call).
+Latency was measured on 154 questions for the baseline and 125 for the router (the rest had a cached sub-call); 154 for the MCP agent.
+
+The MCP agent (Haiku) repeated its dev result on the test split: paired against the router it is better on 40 questions and worse on 5; mean difference +0.211 (95% bootstrap interval +0.14 … +0.28). The one type it loses is `olgusal` (0.81 → 0.73): 5 of its 7 wrong answers there are employee or branch counts. The agent applies rule 4 ("consolidated unless stated") to counts too and gives the group's consolidated headcount, while the gold set expects the bank's own count; in two of them it mentions the bank's figure only as a secondary one. This was seen on the test split, so it is not fixed here; a fix should be tried on dev.
 
 ### Access control (simulated) and leak test
 
