@@ -120,7 +120,7 @@ Tabloyu okurken:
 - **Ajan ne yapıyor:** Haiku soruların 46'sında birden fazla arama yaptı (en çok 5) ve 37 kez bir sayfanın tamamını okudu (`get_page`); ilk sonuçlar cevabı içermeyince sorguyu raporların diliyle yeniden yazıyor. Sonnet çoğunlukla tek aramada buldu (54 soru), 6 kez sayfa okudu. Artış en çok sabit hattın zorlandığı `tablo` ve `karsilastirma` sorularında.
 - **Yanlış reddetme 0:** sabit hat ilk arama cevabı getirmeyince reddediyordu; ajan yeniden arıyor. Doğru reddetme (`cevapsiz`) 1.00'de kaldı. Haiku bir `belirsiz` soruda netleştirme istemek yerine varsayımla cevap verdi.
 - **page_recall** birden fazla aramanın birleşimi üzerinden hesaplanır (router'daki gibi); tek sorgulu satırlarla birebir karşılaştırılamaz.
-- **Sınırlamalar:** Sonnet ajanının metin cevaplarını aynı aileden bir judge (Sonnet) puanlıyor. Test split'i bu konfigürasyonlarla henüz koşulmadı; buradaki sayılar dev'den, yani konfigürasyonun seçildiği split'ten.
+- **Sınırlamalar:** Sonnet ajanının metin cevaplarını aynı aileden bir judge (Sonnet) puanlıyor. Buradaki sayılar dev'den, yani konfigürasyonun seçildiği split'ten; Haiku ajanının test split sonucu aşağıdaki test tablosunda.
 
 ### Test split (154 denetlenmiş soru; split bir kez koşuldu, sonra yeniden puanlandı)
 
