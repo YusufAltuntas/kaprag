@@ -96,6 +96,32 @@ Tabloyu okurken:
 - **Maliyet** "API-eşdeğeri"dir: token × API liste fiyatı (1M girdi/çıktı token için Haiku 5.5 $0.10 / $0.50, Sonnet 5.5 $2 / $10). Geliştirme Claude aboneliğiyle yapıldı, abonelik dolar göstermez. Judge maliyeti soru başına maliyete dahil değildir.
 - İsteğe bağlı T9e adımı (embedding modelini multilingual-e5-large ile değiştirmek) koşulmadı.
 
+### MCP ajanı — dev split (83 denetlenmiş soru, 2026-12-10)
+
+Aynı korpus bir Claude ajanına MCP sunucusunun üç aracıyla verildi: `search_reports`, `get_page`, `list_reports` ([`kaprag.serve.mcp_server`](src/kaprag/serve/mcp_server.py)). Ajan ne zaman, hangi sorguyla ve kaç kez arayacağına kendisi karar verir; sonunda bölüm 5 cevabını yapılandırılmış çıktı olarak döner ([`kaprag.agent.mcp_agent`](src/kaprag/agent/mcp_agent.py), `configs/mcp_agent_*.yaml`, en çok 15 tur). Arama yığını `rerank` konfigürasyonununki, cevap kuralları RAG pipeline'ınınki; fark yalnızca kaynakları kimin, nasıl bulduğu. Ajan yalnızca araçların gerçekten döndürdüğü sayfalara atıf yapabilir (görmediği sayfaya atıf kodda atılır; bu koşularda 0 kez oldu). Bu iki koşu denetlenmiş gold dosyasıyla doğrudan çalıştırıldı.
+
+| Konfigürasyon | Cevap doğruluğu | Sayısal doğruluk | page_recall@10 | Kaynak doğruluğu (precision) | Yanlış reddetme | Soru başına maliyet | p50 / p95 gecikme | Run klasörü |
+|---|---|---|---|---|---|---|---|---|
+| rerank | 0.599 | 0.486 | 0.918 | 0.45 | 0.364 | $0.0014 | 9.5 sn / 15.5 sn | `runs/2026-11-17-rerank-dev-rescored/` |
+| router | 0.659 | 0.543 | 0.945 | 0.43 | 0.197 | $0.0046 | karşılaştırılamaz | `runs/2026-11-17-router-dev-rescored/` |
+| MCP ajanı, Haiku | 0.877 | 0.829 | 0.890 | 0.66 | 0.000 | $0.0047 | 13.3 sn / 28.1 sn | `runs/2026-12-10-mcp-agent-haiku-dev/` |
+| MCP ajanı, Sonnet | 0.886 | 0.829 | 0.932 | 0.67 | 0.000 | $0.0522 | 10.3 sn / 15.9 sn | `runs/2026-12-10-mcp-agent-sonnet-dev/` |
+
+| Konfigürasyon | `olgusal` (13) | `tablo` (22) | `hesaplama` (9) | `karsilastirma` (13) | `sentez` (9) | `cevapsiz` (12) | `belirsiz` (5) |
+|---|---|---|---|---|---|---|---|
+| router | 0.77 | 0.55 | 0.33 | 0.54 | 0.63 | 1.00 | 1.00 |
+| MCP ajanı, Haiku | 0.85 | 0.91 | 0.67 | 0.92 | 0.86 | 1.00 | 0.80 |
+| MCP ajanı, Sonnet | 0.92 | 0.82 | 0.78 | 0.92 | 0.84 | 1.00 | 1.00 |
+
+Tabloyu okurken:
+
+- **Fark gürültü değil:** aynı 83 soruda soru soru karşılaştırıldığında Haiku ajanı router'dan 24 soruda iyi, 3 soruda kötü; ortalama fark +0.217 (bootstrap %95 aralığı +0.11 … +0.32). Sonnet ajanı için +0.227 (+0.12 … +0.33), yine 24'e 3. Judge kullanmayan sayısal doğrulukta da artış var (0.543 → 0.829).
+- **Kazancı ajan döngüsü getiriyor, model değil:** Haiku ile Sonnet ajanı arasındaki fark (0.877 / 0.886) gürültü içinde; Sonnet soru başına 11 kat pahalı. Haiku ajanı router'la aynı maliyette.
+- **Ajan ne yapıyor:** Haiku soruların 46'sında birden fazla arama yaptı (en çok 5) ve 37 kez bir sayfanın tamamını okudu (`get_page`); ilk sonuçlar cevabı içermeyince sorguyu raporların diliyle yeniden yazıyor. Sonnet çoğunlukla tek aramada buldu (54 soru), 6 kez sayfa okudu. Artış en çok sabit hattın zorlandığı `tablo` ve `karsilastirma` sorularında.
+- **Yanlış reddetme 0:** sabit hat ilk arama cevabı getirmeyince reddediyordu; ajan yeniden arıyor. Doğru reddetme (`cevapsiz`) 1.00'de kaldı. Haiku bir `belirsiz` soruda netleştirme istemek yerine varsayımla cevap verdi.
+- **page_recall** birden fazla aramanın birleşimi üzerinden hesaplanır (router'daki gibi); tek sorgulu satırlarla birebir karşılaştırılamaz.
+- **Sınırlamalar:** Sonnet ajanının metin cevaplarını aynı aileden bir judge (Sonnet) puanlıyor. Test split'i bu konfigürasyonlarla henüz koşulmadı; buradaki sayılar dev'den, yani konfigürasyonun seçildiği split'ten.
+
 ### Test split (154 denetlenmiş soru; split bir kez koşuldu, sonra yeniden puanlandı)
 
 | Konfigürasyon | Cevap doğruluğu | Sayısal doğruluk | page_recall@5 | page_recall@10 | Doğru reddetme | Yanlış reddetme | Soru başına maliyet | p50 / p95 gecikme | Run klasörü |
