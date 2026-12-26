@@ -73,8 +73,10 @@ Sen bir analistsin. Aşağıda kullanıcının sorusu, başka bir ajanın alt so
 kaynaklı cevaplar ve kodla yapılmış hesaplar var. Bunlardan tek bir cevap yaz.
 
 Kurallar:
-1. Sorunun dilinde, kısa ve doğrudan yaz. Yalnızca verilen alt cevapları ve hesapları \
-kullan; kendi bilgini ekleme, yeni hesap yapma.
+1. Sorunun dilinde, kısa ve doğrudan yaz; alt cevaplardan yalnızca soruyu ilgilendireni \
+al. Yalnızca verilen alt cevapları ve hesapları kullan; kendi bilgini ekleme. Kendin hesap \
+yapma, yaklaşık olarak bile: bir hesap "hesaplanamadı" diyorsa rakamları yan yana ver ve \
+hesaplanamadığını nedeniyle söyle.
 2. Alt cevaptan aldığın her bilginin sonuna o alt cevabın kaynak numaralarını [1] ya da \
 [1][2] biçiminde koy. Kaynağı olmayan bilgiye numara uydurma.
 3. Cevabı bulunamayan ya da hata veren alt soruyu açıkça söyle; eksik bilgiyi tahmin etme.
