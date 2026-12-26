@@ -53,7 +53,7 @@ flowchart TB
     G4 -.-> L
 ```
 
-Package layout (`src/kaprag/`): `parsing`, `chunking`, `index`, `rag` (retrieval, rerank, generation), `agent` (router and calculation path), `access` (simulated roles), `llm`, `eval`, `gold` (gold set drafting), `serve` (API and demo service), `observability` (Langfuse export). Every experiment is a YAML file under `configs/`. `hybrid`, `rerank`, `structure` and `metadata_filter` are each a copy of the previous one with one block changed; `router` is built on `rerank` (fixed index), not on `metadata_filter`: simple questions go through the `rerank` pipeline unchanged.
+Package layout (`src/kaprag/`): `parsing`, `chunking`, `index`, `rag` (retrieval, rerank, generation), `agent` (router and calculation path, MCP agent, A2A client), `access` (simulated roles), `llm`, `eval`, `gold` (gold set drafting), `serve` (API and demo service, MCP and A2A servers), `observability` (Langfuse export). Every experiment is a YAML file under `configs/`. `hybrid`, `rerank`, `structure` and `metadata_filter` are each a copy of the previous one with one block changed; `router` is built on `rerank` (fixed index), not on `metadata_filter`: simple questions go through the `rerank` pipeline unchanged.
 
 ## Results
 
@@ -155,14 +155,43 @@ The annual reports used here are public documents; the access model is **simulat
 
 English translations of 15 dev questions (`eval/gold/questions_en.jsonl`) were run with the router: answer score 0.720 in English vs 0.653 for the Turkish originals; page_recall@5 0.769 vs 0.846 (`runs/2026-11-17-router-english-probe/`). n = 15 is too small to call a difference; 6 of the 15 English questions were answered in Turkish. This run was made after the access roles were written to the index.
 
+## A2A: another agent asking kaprag
+
+MCP gives an agent **tools**; [A2A](https://a2a-protocol.org/) (Agent2Agent) turns an agent into a specialist that **other agents** can ask. The kaprag MCP agent is also served over A2A, and a second agent asks it questions over A2A only:
+
+```mermaid
+flowchart LR
+    U["User"] --> N["Analyst agent (ask_a2a.py)"]
+    N -->|"A2A: card, question, task states, cited answer"| K["kaprag agent (serve_a2a.py)"]
+    K -->|"MCP: search_reports, get_page, list_reports"| R[("Reports")]
+```
+
+- **The kaprag agent** ([`kaprag.serve.a2a_server`](src/kaprag/serve/a2a_server.py)) introduces itself with an Agent Card (`/.well-known/agent-card.json`). Every question is a task; the answer comes back as text and as JSON that carries its sources (document, PDF page). Information the reports do not contain is `completed` + `abstained: true`, a missing bank or year is `input-required`, an error is `failed`.
+- **The analyst agent** ([`kaprag.agent.a2a_analyst`](src/kaprag/agent/a2a_analyst.py)) reads the card, splits a multi-part question into sub-questions, sends each as its own A2A task in parallel and writes one answer. It has no access to the reports, the database or the search. Code does the arithmetic; the source list comes from the tasks and never passes through a model.
+- Protocol 1.0, official Python SDK [`a2a-sdk`](https://github.com/a2aproject/a2a-python) 1.4. The reasons for the state mapping are at the top of the module; the version decision is in the `PLAN.md` decision log (in Turkish).
+
+**There is no authentication.** The server listens on `127.0.0.1` only, with no option to open it to another address; any program on the machine can ask questions and use up subscription quota. The simulated access role is fixed when the server starts (`--role`) and is never read from a request. Tasks live in memory and are gone when the server stops.
+
+In two terminals (the database and index must be ready, see below; on a Mac add `--retrieval-config hybrid_mps` to the server):
+
+```bash
+uv run --group ml python scripts/serve_a2a.py
+```
+
+```bash
+uv run python scripts/ask_a2a.py "Akbank ile Garanti BBVA'nın 2024 yılı konsolide net kârını karşılaştır: hangisi daha yüksek, fark ne kadar?"
+```
+
+On 2026-12-26 three questions were tried on an M1 Mac with two separate processes and a small two-report index (Akbank and Garanti BBVA 2024, no reranker): a net profit and branch count comparison of the two banks, a question without a year (`input-required`; the reply completed the same task) and a bank outside the corpus (`abstained`). The messages and answers are in `runs/2026-12-26-a2a-demo/` (git-ignored like all runs). This run only shows that the chain works; accuracy was not measured and it cannot be compared with the results above.
+
 ## Quick start (Windows and macOS)
 
-Development was done on Windows 11 with an RTX 3050 Laptop GPU with 4 GB VRAM (the embedder and reranker resident together use about 2.6 GB). The code is written to run on Windows and macOS, but it has **not yet been tried on macOS**.
+Development was done on Windows 11 with an RTX 3050 Laptop GPU with 4 GB VRAM (the embedder and reranker resident together use about 2.6 GB). The code is written to run on Windows and macOS, but on macOS it has only been tried with two reports on an M1 Mac (`--device mps`, no reranker); the full corpus and the eval have not been run there.
 
 **Prerequisites**
 
 - [uv](https://docs.astral.sh/uv/) (it manages the Python version; the project requires Python ≥ 3.11, `.python-version` is 3.11), Git, Docker Desktop.
-- An NVIDIA GPU for the GPU steps (Docling, embedding, rerank): on Windows the `ml` group installs PyTorch from the CUDA 13.0 wheels. On macOS the lock file resolves the CPU/MPS PyTorch from PyPI; the GPU steps are untested there. On any machine without an NVIDIA GPU (not only macOS), the `device: cuda` values in `configs/*.yaml` and the scripts' `--device` flags must be changed before evaluation or the apps.
+- An NVIDIA GPU for the GPU steps (Docling, embedding, rerank): on Windows the `ml` group installs PyTorch from the CUDA 13.0 wheels. On macOS the lock file resolves the CPU/MPS PyTorch from PyPI; Docling and embedding ran there with `--device mps` on two reports, the reranker is untested. `configs/hybrid_mps.yaml` is ready for retrieval. On any machine without an NVIDIA GPU (not only macOS), the `device: cuda` values in `configs/*.yaml` and the scripts' `--device` flags must be changed before evaluation or the apps.
 - For the `claude_code` backend: a Claude subscription and a one-time login with the Claude Code CLI on the machine. `ANTHROPIC_API_KEY` must **not** be set while this backend is used; if it is, usage is billed to the API instead of the subscription. For a demo exposed to others, use the `anthropic_api` backend with an API key.
 - Clone the repository into a folder whose path has no non-ASCII characters (the path on the development machine contained `ş`, which required two workarounds).
 
@@ -266,7 +295,7 @@ A GitHub Actions workflow (`.github/workflows/ci.yml`) runs the same two command
 - **Main failure source on the agent path:** extracting and normalising single figures.
 - **Pooling bias:** the evidence pages in the gold set were completed partly with the same retrievers that are being evaluated.
 - **Dev/test fact overlap:** the split is stratified by (type, bank) and ignores `derived_from`; 60 of the 154 test questions share a source single-fact question with a dev question, including 24 of the 26 test `karsilastirma` questions. Comparison and calculation are the router's target types and the router was chosen on dev, so for these types the test set is not fully held out. No sign of harm was found: no gold content is in any prompt or pipeline code, and the router's test answer score is 0.60 on the overlapping questions against 0.73 on the rest (`runs/2026-11-17-split-overlap/overlap-237.txt`).
-- **Not yet done:** the Langfuse exporter is unit-tested and dry-run-checked but has not been run against a real Langfuse server; on macOS only the CI job (lint and the tests that need no GPU, database or LLM) has run — the pipeline itself has not been tried there.
+- **Not yet done:** the Langfuse exporter is unit-tested and dry-run-checked but has not been run against a real Langfuse server; on macOS the CI job (lint and the tests that need no GPU, database or LLM) and the two-report A2A trial have run; the full corpus, the reranker and the eval have not been tried there. The accuracy of the A2A path was not measured.
 
 ## Where the details live
 

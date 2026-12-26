@@ -53,7 +53,7 @@ flowchart TB
     G4 -.-> L
 ```
 
-Paket düzeni (`src/kaprag/`): `parsing`, `chunking`, `index`, `rag` (retrieval, rerank, üretim), `agent` (router ve hesaplama yolu), `access` (simüle roller), `llm`, `eval`, `gold` (gold set taslağı), `serve` (API ve demo servisi), `observability` (Langfuse aktarımı). Her deney `configs/` altındaki bir YAML dosyasıdır. `hybrid`, `rerank`, `structure` ve `metadata_filter` her biri bir öncekinin tek bloğu değiştirilmiş kopyasıdır; `router` ise `metadata_filter` üzerine değil, `rerank` üzerine (fixed indeks) kuruludur: basit sorular aynen `rerank` hattından geçer.
+Paket düzeni (`src/kaprag/`): `parsing`, `chunking`, `index`, `rag` (retrieval, rerank, üretim), `agent` (router ve hesaplama yolu, MCP ajanı, A2A istemcisi), `access` (simüle roller), `llm`, `eval`, `gold` (gold set taslağı), `serve` (API ve demo servisi, MCP ve A2A sunucuları), `observability` (Langfuse aktarımı). Her deney `configs/` altındaki bir YAML dosyasıdır. `hybrid`, `rerank`, `structure` ve `metadata_filter` her biri bir öncekinin tek bloğu değiştirilmiş kopyasıdır; `router` ise `metadata_filter` üzerine değil, `rerank` üzerine (fixed indeks) kuruludur: basit sorular aynen `rerank` hattından geçer.
 
 ## Sonuçlar
 
@@ -155,14 +155,43 @@ Kullanılan faaliyet raporları kamuya açık belgelerdir; erişim modeli yalnı
 
 Dev sorularından 15'inin İngilizce çevirisi (`eval/gold/questions_en.jsonl`) router ile koşuldu: cevap puanı İngilizcede 0.720, Türkçe asıllarında 0.653; page_recall@5 0.769'a karşı 0.846 (`runs/2026-11-17-router-english-probe/`). n = 15 bir fark iddia etmek için fazla küçük; 15 İngilizce sorudan 6'sı Türkçe cevaplandı. Bu koşu, erişim rolleri indekse yazıldıktan sonra yapıldı.
 
+## A2A: başka bir ajanın kaprag'a soru sorması
+
+MCP bir ajana **araç** verir; [A2A](https://a2a-protocol.org/) (Agent2Agent) bir ajanı **başka ajanların** soru sorabildiği bir uzman yapar. kaprag'ın MCP ajanı A2A ile de sunulur ve ona yalnızca A2A üzerinden soru soran ikinci bir ajan vardır:
+
+```mermaid
+flowchart LR
+    U["Kullanıcı"] --> N["Analist ajan (ask_a2a.py)"]
+    N -->|"A2A: kart, soru, görev durumu, kaynaklı cevap"| K["kaprag ajanı (serve_a2a.py)"]
+    K -->|"MCP: search_reports, get_page, list_reports"| R[("Raporlar")]
+```
+
+- **kaprag ajanı** ([`kaprag.serve.a2a_server`](src/kaprag/serve/a2a_server.py)) kendini bir Agent Card ile tanıtır (`/.well-known/agent-card.json`). Her soru bir görevdir (task); cevap, metin ve kaynakları (belge, PDF sayfası) taşıyan JSON olarak döner. Raporlarda olmayan bilgi `completed` + `abstained: true`, eksik banka ya da yıl `input-required`, hata `failed` olur.
+- **Analist ajan** ([`kaprag.agent.a2a_analyst`](src/kaprag/agent/a2a_analyst.py)) kartı okur, çok parçalı soruyu alt sorulara böler, her birini ayrı bir A2A görevi olarak paralel gönderir ve tek cevap yazar. Rapora, veritabanına ya da aramaya erişimi yoktur. Hesabı kod yapar; kaynak listesi görevlerden gelir, modelden geçmez.
+- Protokol 1.0, resmî Python SDK'sı [`a2a-sdk`](https://github.com/a2aproject/a2a-python) 1.4. Durum eşlemesinin gerekçesi modülün başında, sürüm kararı `PLAN.md` karar günlüğünde.
+
+**Kimlik doğrulama yoktur.** Sunucu yalnızca `127.0.0.1`'i dinler ve başka adrese açma seçeneği yoktur; bu makinedeki her program soru sorup abonelik kotası harcayabilir. Simüle erişim rolü sunucu açılırken sabitlenir (`--role`), istekten okunmaz. Görevler bellekte durur, sunucu kapanınca silinir.
+
+İki ayrı terminalde (veritabanı ve indeks hazır olmalı, aşağıya bakın; Mac'te sunucuya `--retrieval-config hybrid_mps` ekleyin):
+
+```bash
+uv run --group ml python scripts/serve_a2a.py
+```
+
+```bash
+uv run python scripts/ask_a2a.py "Akbank ile Garanti BBVA'nın 2024 yılı konsolide net kârını karşılaştır: hangisi daha yüksek, fark ne kadar?"
+```
+
+2026-12-26'da bir M1 Mac'te iki ayrı süreçle, 2 raporluk küçük bir indeks üzerinde (Akbank ve Garanti BBVA 2024, reranker'sız) üç soru denendi: iki bankanın net kâr ve şube karşılaştırması, yılı söylenmemiş bir soru (`input-required`, cevapla aynı görev tamamlandı) ve korpusta olmayan bir banka (`abstained`). Mesajlar ve cevaplar `runs/2026-12-26-a2a-demo/` altında. Bu koşu yalnızca zincirin çalıştığını gösterir; doğruluk ölçülmedi, yukarıdaki sonuçlarla karşılaştırılamaz.
+
 ## Hızlı başlangıç (Windows ve macOS)
 
-Geliştirme Windows 11 üzerinde, 4 GB VRAM'li bir RTX 3050 Laptop GPU ile yapıldı (embedder ve reranker birlikte yaklaşık 2,6 GB kullanır). Kod Windows ve macOS'ta çalışacak şekilde yazıldı, ancak **macOS'ta henüz denenmedi**.
+Geliştirme Windows 11 üzerinde, 4 GB VRAM'li bir RTX 3050 Laptop GPU ile yapıldı (embedder ve reranker birlikte yaklaşık 2,6 GB kullanır). Kod Windows ve macOS'ta çalışacak şekilde yazıldı, ancak macOS'ta yalnızca iki raporla, bir M1 Mac'te (`--device mps`, reranker'sız) denendi; tam korpus ve eval orada çalıştırılmadı.
 
 **Gereksinimler**
 
 - [uv](https://docs.astral.sh/uv/) (Python sürümünü o yönetir; proje Python ≥ 3.11 ister, `.python-version` 3.11), Git, Docker Desktop.
-- GPU adımları (Docling, embedding, rerank) için NVIDIA GPU: Windows'ta `ml` grubu PyTorch'u CUDA 13.0 wheel'larından kurar. macOS'ta kilit dosyası PyPI'daki CPU/MPS PyTorch'u çözer; GPU adımları orada denenmedi. NVIDIA GPU'su olmayan her makinede (yalnızca macOS'ta değil) eval'den ve uygulamalardan önce `configs/*.yaml` içindeki `device: cuda` değerleri, script'lerde de `--device` bayrakları değiştirilmelidir.
+- GPU adımları (Docling, embedding, rerank) için NVIDIA GPU: Windows'ta `ml` grubu PyTorch'u CUDA 13.0 wheel'larından kurar. macOS'ta kilit dosyası PyPI'daki CPU/MPS PyTorch'u çözer; Docling ve embedding orada `--device mps` ile iki raporda çalıştı, reranker denenmedi. Arama için `configs/hybrid_mps.yaml` hazır. NVIDIA GPU'su olmayan her makinede (yalnızca macOS'ta değil) eval'den ve uygulamalardan önce `configs/*.yaml` içindeki `device: cuda` değerleri, script'lerde de `--device` bayrakları değiştirilmelidir.
 - `claude_code` backend'i için Claude aboneliği ve makinede Claude Code CLI ile bir kez oturum açılmış olması. Bu backend kullanılırken `ANTHROPIC_API_KEY` **tanımlı olmamalı**; tanımlıysa kullanım abonelik yerine API'ye faturalanır. Başkalarına açılan bir demo için `anthropic_api` backend'i ve bir API anahtarı kullanın.
 - Depoyu yolunda ASCII dışı karakter olmayan bir klasöre klonlayın (geliştirme makinesindeki yolda `ş` vardı ve iki geçici çözüm gerektirdi).
 
@@ -266,7 +295,7 @@ GitHub Actions iş akışı (`.github/workflows/ci.yml`) aynı iki komutu her pu
 - **Agent yolunda ana hata kaynağı** tekil rakamların çıkarılması ve normalize edilmesidir.
 - **Havuzlama yanlılığı:** gold set'teki kanıt sayfaları kısmen, değerlendirilen retriever'ların kendisiyle tamamlandı.
 - **Dev/test arasında olgu örtüşmesi:** split (tip, banka) çiftine göre tabakalı yapıldı ve `derived_from` alanını dikkate almıyor; 154 test sorusunun 60'ı bir dev sorusuyla aynı kaynak tekil soruyu paylaşıyor, 26 test `karsilastirma` sorusunun 24'ü de bunlara dahil. Karşılaştırma ve hesaplama router'ın hedef tipleri ve router dev'de seçildi; bu yüzden test seti bu tipler için tam olarak ayrı tutulmuş sayılmaz. Zarar gördüğüne dair bir işaret bulunmadı: hiçbir prompt'ta veya pipeline kodunda gold içerik yok ve router'ın test cevap puanı örtüşen sorularda 0.60, geri kalanlarda 0.73 (`runs/2026-11-17-split-overlap/overlap-237.txt`).
-- **Henüz yapılmayanlar:** Langfuse aktarımı birim testli ve dry-run ile kontrol edildi ama gerçek bir Langfuse sunucusuna karşı çalıştırılmadı; macOS'ta yalnızca CI işi (lint ve GPU/veritabanı/LLM gerektirmeyen testler) çalıştı, pipeline'ın kendisi orada denenmedi.
+- **Henüz yapılmayanlar:** Langfuse aktarımı birim testli ve dry-run ile kontrol edildi ama gerçek bir Langfuse sunucusuna karşı çalıştırılmadı; macOS'ta CI işi (lint ve GPU/veritabanı/LLM gerektirmeyen testler) ve iki raporluk A2A denemesi çalıştı; tam korpus, reranker ve eval orada denenmedi. A2A yolunun doğruluğu ölçülmedi.
 
 ## Ayrıntılar nerede
 
