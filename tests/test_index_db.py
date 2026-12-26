@@ -277,6 +277,9 @@ def test_filtered_dense_search_returns_k_matching_rows_through_the_hnsw_index(co
     )
     assert "chunks_structure_embedding_hnsw" in plan
 
+    # Set, not assumed: the default is off in pgvector 0.8 and strict_order in 1.0.
+    conn.execute("SET hnsw.iterative_scan = off")
+    conn.commit()
     hits = dense_search(conn, "structure", query, k=30, where=where)
     assert len(hits) == 30
     assert {h.doc_id for h in hits} == {"akbank-2024"}
