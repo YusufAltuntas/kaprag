@@ -123,10 +123,19 @@ def test_analyst_passes_a_clarification_to_the_person_and_continues_the_task(url
 
     async def person(question, clarification):
         asked.append((question, clarification))
-        return "2024"
+        return "bilmem" if len(asked) == 1 else "2024"
 
-    result = analyse(url, FakeAnalystModel(Plan(questions=[VAGUE])), on_input_required=person)
-    assert asked == [(VAGUE, "Hangi yılı soruyorsunuz?")]
+    log = []
+    result = analyse(
+        url,
+        FakeAnalystModel(Plan(questions=[VAGUE])),
+        on_input_required=person,
+        on_message=lambda kind, payload: log.append(payload) if kind == "sent message" else None,
+    )
+    assert asked == [(VAGUE, "Hangi yılı soruyorsunuz?")] * 2
+    first, *replies = log
+    assert "taskId" not in first
+    assert [r["taskId"] for r in replies] == [result.sub_answers[0].task_id] * 2
     assert result.sub_answers[0].status == "answered"
     assert result.sub_answers[0].value == 42_366_000_000
 

@@ -156,8 +156,7 @@ OnMessage = Callable[[str, dict[str, Any]], None]  # (direction and kind, protoc
 
 
 class Analyst:
-    """`http` is injectable (tests connect it to an in-process server); `on_message`
-    sees every protocol message, for a log."""
+    """`on_message` sees every protocol message, for a log."""
 
     def __init__(
         self,
@@ -167,7 +166,6 @@ class Analyst:
         model: str = DEFAULT_MODEL,
         on_input_required: OnInputRequired | None = None,
         on_message: OnMessage | None = None,
-        http: httpx.AsyncClient | None = None,
     ) -> None:
         self.url = url
         self.llm = llm
@@ -175,7 +173,7 @@ class Analyst:
         self._on_input_required = on_input_required
         self._input_lock = asyncio.Lock()  # one question to the person at a time
         self._on_message = on_message or (lambda kind, payload: None)
-        self._http = http or httpx.AsyncClient(timeout=TIMEOUT)
+        self._http = httpx.AsyncClient(timeout=TIMEOUT)
 
     async def aclose(self) -> None:
         await self._http.aclose()
@@ -286,7 +284,10 @@ class Analyst:
             if event.HasField("task"):
                 task.CopyFrom(event.task)
             elif event.HasField("status_update"):
-                task.status.CopyFrom(event.status_update.status)
+                update = event.status_update
+                # A continued task's stream may start here, without a task event.
+                task.id, task.context_id = update.task_id, update.context_id
+                task.status.CopyFrom(update.status)
             elif event.HasField("artifact_update"):
                 task.artifacts.append(event.artifact_update.artifact)
         return task
