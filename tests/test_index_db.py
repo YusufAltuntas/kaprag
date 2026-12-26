@@ -1,15 +1,19 @@
 import functools
+import importlib.util
 import os
 import random
+import sys
 import uuid
 
+import psycopg
 import pytest
 from pgvector import Vector
 from psycopg import sql
+from psycopg.conninfo import make_conninfo
 
 from kaprag.access.rules import DocumentAccess
 from kaprag.chunking.base import Chunk
-from kaprag.corpus import Document
+from kaprag.corpus import REPO_ROOT, Document
 from kaprag.index import store
 from kaprag.index.store import EMBEDDING_DIM, connect, ensure_schema, row_counts
 from kaprag.retrieval import DEFAULT_HNSW_EF_SEARCH, SqlFilter, dense_search, fts_search
@@ -24,7 +28,7 @@ replace_document = functools.partial(store.replace_document, access=DocumentAcce
 def conn():
     """A connection whose search_path points at a throwaway schema with fresh tables."""
     schema = f"kaprag_test_{uuid.uuid4().hex[:12]}"
-    with connect(os.environ["DATABASE_URL"]) as c:
+    with connect(os.environ["DATABASE_URL"], create_extension=True) as c:
         c.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
         c.execute(sql.SQL("SET search_path TO {}, public").format(sql.Identifier(schema)))
         c.commit()
@@ -35,6 +39,31 @@ def conn():
             c.rollback()
             c.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
             c.commit()
+
+
+@pytest.fixture
+def empty_database():
+    """The DSN of a new database without the pgvector extension, dropped afterwards."""
+    name = f"kaprag_test_{uuid.uuid4().hex[:12]}"
+    with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as c:
+        c.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
+        try:
+            yield make_conninfo(os.environ["DATABASE_URL"], dbname=name)
+        finally:
+            c.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(name)))
+
+
+def test_build_index_sets_up_an_empty_database(empty_database, monkeypatch):
+    path = REPO_ROOT / "scripts" / "build_index.py"
+    spec = importlib.util.spec_from_file_location("build_index", path)
+    build_index = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(build_index)
+    monkeypatch.setenv("DATABASE_URL", empty_database)
+    monkeypatch.setattr(build_index, "read_manifest", lambda path: [])  # schema step only
+    monkeypatch.setattr(sys, "argv", ["build_index.py", "--variant", "fixed"])
+    assert build_index.main() == 0
+    with connect(empty_database) as c:
+        assert row_counts(c, "fixed") == {}
 
 
 def doc(doc_id: str) -> Document:

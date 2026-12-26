@@ -82,7 +82,7 @@ def main() -> int:
         docs = [d for d in docs if d.doc_id in args.doc]
     model_name = args.model or embed_model_name()
 
-    with connect() as conn:
+    with connect(create_extension=True) as conn:
         ensure_schema(conn)
         if args.skip_existing:
             existing = row_counts(conn, args.variant)

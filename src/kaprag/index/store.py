@@ -88,9 +88,12 @@ CREATE INDEX IF NOT EXISTS {gin} ON {table} USING gin (tsv);
 """
 
 
-def connect(dsn: str | None = None, *, schema: str | None = None) -> Connection:
+def connect(
+    dsn: str | None = None, *, schema: str | None = None, create_extension: bool = False
+) -> Connection:
     """Connect to `dsn` (default: `DATABASE_URL`) with the vector type adapter
-    registered; the pgvector extension must exist (see `ensure_schema`).
+    registered. The pgvector extension must exist, unless `create_extension` creates it
+    first: for whoever sets up a new database (`ensure_schema`), not for readers.
 
     With `schema`, the connection's `search_path` is `<schema>, public` (set at
     connection start, so no rollback undoes it) and both chunk tables must exist in
@@ -104,6 +107,9 @@ def connect(dsn: str | None = None, *, schema: str | None = None) -> Connection:
         options = f"-c search_path={schema},public"
     conn = psycopg.connect(dsn or os.environ["DATABASE_URL"], connect_timeout=10, options=options)
     try:
+        if create_extension:
+            conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
+            conn.commit()
         register_vector(conn)
         if schema is not None:
             missing = [

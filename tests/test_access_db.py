@@ -27,7 +27,7 @@ YEARS = (2023, 2024, 2025)
 @pytest.fixture
 def schema():
     name = f"kaprag_test_{uuid.uuid4().hex[:12]}"
-    with connect(os.environ["DATABASE_URL"]) as c:
+    with connect(os.environ["DATABASE_URL"], create_extension=True) as c:
         c.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(name)))
         c.execute(sql.SQL("SET search_path TO {}, public").format(sql.Identifier(name)))
         c.commit()
