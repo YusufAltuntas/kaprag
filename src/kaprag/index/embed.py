@@ -37,6 +37,8 @@ class Embedder:
         if device.startswith("cuda") and not torch.cuda.is_available():
             raise RuntimeError("CUDA is not available; pass device='cpu' explicitly to use CPU")
         dtype = torch.float16 if device.startswith("cuda") else torch.float32
+        # bge-m3 ships only a .bin; transformers would fetch a 2.3 GB duplicate in the background.
+        os.environ.setdefault("DISABLE_SAFETENSORS_CONVERSION", "1")
         self.model_name = model_name
         self.device = device
         self.batch_size = batch_size
